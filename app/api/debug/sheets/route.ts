@@ -10,6 +10,7 @@ export async function GET() {
             GOOGLE_SHEET_ID: !!process.env.GOOGLE_SHEET_ID,
             GOOGLE_SERVICE_ACCOUNT_CREDENTIALS: !!process.env.GOOGLE_SERVICE_ACCOUNT_CREDENTIALS,
         },
+        foundGoogleVars: Object.keys(process.env).filter(k => k.startsWith('GOOGLE')),
         checks: []
     };
 

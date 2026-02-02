@@ -44,7 +44,7 @@ export async function initializeSheet() {
         const sheets = await getGoogleSheetsClient();
         if (!sheets) return;
 
-        const spreadsheetId = process.env.GOOGLE_SHEET_ID;
+        const spreadsheetId = process.env.GOOGLE_SHEET_ID?.trim();
         if (!spreadsheetId) {
             console.warn('GOOGLE_SHEET_ID not set in environment variables.');
             return;
@@ -84,7 +84,7 @@ export async function appendBookings(bookings: { employeeName: string, seatNo: n
         const sheets = await getGoogleSheetsClient();
         if (!sheets) return;
 
-        const spreadsheetId = process.env.GOOGLE_SHEET_ID;
+        const spreadsheetId = process.env.GOOGLE_SHEET_ID?.trim();
         if (!spreadsheetId) {
             console.warn('GOOGLE_SHEET_ID not set in environment variables.');
             return;
@@ -112,7 +112,7 @@ export async function removeBooking(seatNo: number, bookingDate: string) {
         const sheets = await getGoogleSheetsClient();
         if (!sheets) return;
 
-        const spreadsheetId = process.env.GOOGLE_SHEET_ID;
+        const spreadsheetId = process.env.GOOGLE_SHEET_ID?.trim();
         if (!spreadsheetId) {
             console.warn('GOOGLE_SHEET_ID not set in environment variables.');
             return;
