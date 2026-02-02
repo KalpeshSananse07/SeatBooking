@@ -1,7 +1,7 @@
-import { createClient } from '@supabase/supabase-js';
-import fs from 'fs';
-import path from 'path';
-import dotenv from 'dotenv';
+const { createClient } = require('@supabase/supabase-js');
+const fs = require('fs');
+const path = require('path');
+const dotenv = require('dotenv');
 
 // Load env variables
 dotenv.config({ path: '.env.local' });
@@ -47,11 +47,11 @@ async function migrate() {
 
         for (const seat of seatsData) {
             for (const b of seat.bookings) {
-                // Find the user ID from Supabase for this email (assuming we just migrated them)
+                // Find the user ID from Supabase for this email
                 const { data: userData } = await supabase
                     .from('users')
                     .select('id')
-                    .eq('email', b.email || '') // Using email as reference if available
+                    .eq('email', b.email || '')
                     .single();
 
                 const { error } = await supabase

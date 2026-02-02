@@ -6,11 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "migrate": "ts-node scripts/migrate-to-supabase.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.93.3",
     "@types/uuid": "^11.0.0",
+    "dotenv": "^16.4.5",
     "googleapis": "^171.0.0",
     "next": "14.2.3",
     "next-auth": "^4.24.13",
@@ -18,6 +20,7 @@
     "react-dom": "^18",
     "sonner": "^2.0.7",
     "swr": "^2.2.5",
+    "ts-node": "^10.9.2",
     "uuid": "^13.0.0",
     "xlsx": "^0.18.5"
   },
