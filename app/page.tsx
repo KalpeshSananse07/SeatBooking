@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { toast } from 'sonner';
 import BookingModal from './components/BookingModal';
 import TimeSelectionModal from './components/TimeSelectionModal';
+import { useRouter } from 'next/navigation';
 
 const fetcher = (url: string) => fetch(url).then((res) => res.json());
 
@@ -33,6 +34,7 @@ interface UserBooking {
 
 export default function Home() {
     const { user, logout, isLoading: authLoading } = useAuth();
+    const router = useRouter();
     const [selectedDates, setSelectedDates] = useState<string[]>([]);
     const [bookingMode, setBookingMode] = useState<'quick' | 'planned'>('quick');
     const [actionLoading, setActionLoading] = useState<number | null>(null);
@@ -94,6 +96,12 @@ export default function Home() {
         }, 1000);
         return () => clearInterval(interval);
     }, [myLockedSeat, mutate]);
+
+    useEffect(() => {
+        if (!authLoading && !user) {
+            router.push('/login');
+        }
+    }, [user, authLoading, router]);
 
     const formatTime = (seconds: number) => {
         const m = Math.floor(seconds / 60);
@@ -281,8 +289,20 @@ export default function Home() {
         }
     };
 
-    if (authLoading) return <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 flex items-center justify-center text-white"><div className="animate-spin w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full"></div></div>;
+    if (authLoading || (!user && typeof window !== 'undefined')) {
+        return (
+            <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 flex items-center justify-center text-white">
+                <div className="flex flex-col items-center gap-4">
+                    <div className="animate-spin w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full"></div>
+                    <div className="text-white/40 text-sm font-mono uppercase tracking-[0.2em]">Verifying Session...</div>
+                </div>
+            </div>
+        );
+    }
+
     if (error) return <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 flex items-center justify-center text-red-400">Failed to load seats.</div>;
+
+    if (!user) return null; // Final safety check
 
     const availableCount = seats?.filter(s => s.status === 'available').length || 0;
 
