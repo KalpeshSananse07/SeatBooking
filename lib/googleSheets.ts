@@ -10,11 +10,13 @@ async function getGoogleSheetsClient() {
         const envCredentials = process.env.GOOGLE_SERVICE_ACCOUNT_CREDENTIALS;
 
         if (envCredentials) {
+            console.log('[Sheets] Using credentials from environment variable GOOGLE_SERVICE_ACCOUNT_CREDENTIALS');
             credentials = JSON.parse(envCredentials);
         } else if (fs.existsSync(CREDENTIALS_PATH)) {
+            console.log(`[Sheets] Using credentials from local file: ${CREDENTIALS_PATH}`);
             credentials = JSON.parse(fs.readFileSync(CREDENTIALS_PATH, 'utf8'));
         } else {
-            console.warn('Google Sheets credentials not found. Skipping Google Sheets logging.');
+            console.warn('[Sheets] No credentials found (env or file).');
             return null;
         }
 
@@ -24,9 +26,10 @@ async function getGoogleSheetsClient() {
         });
 
         const sheets = google.sheets({ version: 'v4', auth });
+        console.log('[Sheets] Client initialized successfully');
         return sheets;
     } catch (error) {
-        console.error('Error initializing Google Sheets client:', error);
+        console.error('[Sheets] Client initialization failed:', error);
         return null;
     }
 }

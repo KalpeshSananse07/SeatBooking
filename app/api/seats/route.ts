@@ -139,7 +139,20 @@ export async function POST(request: Request) {
                 .limit(1);
 
             if (existing && existing.length > 0) {
-                return NextResponse.json({ error: 'Seat is not available' }, { status: 400 });
+                return NextResponse.json({ error: 'Seat is already taken' }, { status: 400 });
+            }
+
+            // --- CONSTRAINT: One seat per person per day ---
+            const { data: userExisting } = await supabase
+                .from('bookings')
+                .select('seat_id')
+                .eq('user_id', userId)
+                .eq('date', date)
+                .or(`status.eq.booked,expires_at.gt.${new Date().toISOString()}`)
+                .limit(1);
+
+            if (userExisting && userExisting.length > 0) {
+                return NextResponse.json({ error: 'You already have a seat booked/locked for this date' }, { status: 400 });
             }
 
             const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
@@ -179,14 +192,16 @@ export async function POST(request: Request) {
 
             // Log to Google Sheets
             try {
+                console.log(`[Sheets] Attempting to log booking for ${userName} (Seat ${seatId}, Date ${date})`);
                 await appendBookings([{
                     employeeName: userName || 'Unknown',
                     seatNo: seatId,
                     bookingDate: date,
                     duration: `${startTime} - ${endTime}`
                 }]);
+                console.log(`[Sheets] Successfully logged booking for ${userName}`);
             } catch (err) {
-                console.error('Sheet logging failed:', err);
+                console.error('[Sheets] Sheet logging failed:', err);
             }
 
             return NextResponse.json({ message: 'Booking confirmed' });
@@ -204,7 +219,20 @@ export async function POST(request: Request) {
 
             if (conflicts && conflicts.length > 0) {
                 const conflictDates = conflicts.map(c => c.date).join(', ');
-                return NextResponse.json({ error: `Conflict on: ${conflictDates}` }, { status: 400 });
+                return NextResponse.json({ error: `Seat conflict on: ${conflictDates}` }, { status: 400 });
+            }
+
+            // --- CONSTRAINT: One seat per person per day ---
+            const { data: userExistingMulti } = await supabase
+                .from('bookings')
+                .select('date')
+                .eq('user_id', userId)
+                .in('date', targetDates)
+                .or(`status.eq.booked,expires_at.gt.${new Date().toISOString()}`);
+
+            if (userExistingMulti && userExistingMulti.length > 0) {
+                const existingDates = userExistingMulti.map(u => u.date).join(', ');
+                return NextResponse.json({ error: `You already have bookings/locks on: ${existingDates}` }, { status: 400 });
             }
 
             const newBookings = targetDates.map((d: string) => ({
@@ -232,9 +260,11 @@ export async function POST(request: Request) {
                     duration: `${startTime} - ${endTime}`
                 }));
 
+                console.log(`[Sheets] Attempting multi-log for ${userName} (${targetDates.length} dates)`);
                 await appendBookings(bookingsToLog);
+                console.log(`[Sheets] Successfully logged multi-booking for ${userName}`);
             } catch (err) {
-                console.error('Sheet logging failed:', err);
+                console.error('[Sheets] Multi-date sheet logging failed:', err);
             }
 
             return NextResponse.json({ message: 'Bookings successful', success: targetDates });
@@ -253,9 +283,11 @@ export async function POST(request: Request) {
 
             // Sync with Google Sheets
             try {
+                console.log(`[Sheets] Attempting to removal booking for seat ${seatId} on ${date}`);
                 await removeBooking(seatId, date);
+                console.log(`[Sheets] Successfully removed booking from sheet`);
             } catch (err) {
-                console.error('Sheet removal failed:', err);
+                console.error('[Sheets] Sheet removal failed:', err);
             }
 
             return NextResponse.json({ message: 'Action successful' });
