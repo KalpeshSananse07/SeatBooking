@@ -34,7 +34,16 @@ export async function GET(request: Request) {
         const startTime = searchParams.get('startTime');
         const endTime = searchParams.get('endTime');
 
-        const targetDates = datesParam ? datesParam.split(',') : [new Date().toISOString().split('T')[0]];
+        const getISTDate = () => {
+            return new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Kolkata',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            }).format(new Date());
+        };
+
+        const targetDates = datesParam ? datesParam.split(',') : [getISTDate()];
 
         // Fetch bookings for the given dates from Supabase
         // We only care about confirmed bookings OR locks that haven't expired yet

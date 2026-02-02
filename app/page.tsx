@@ -15,6 +15,15 @@ const fetcher = (url: string) => fetch(url).then((res) => {
     return res.json();
 });
 
+const getISTDateString = (date: Date = new Date()) => {
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).format(date);
+};
+
 interface SeatData {
     id: number;
     dates?: string[];
@@ -52,11 +61,7 @@ export default function Home() {
     const [quickBookDate, setQuickBookDate] = useState<string>('');
 
     useEffect(() => {
-        const today = new Date();
-        const utc = today.getTime() + (today.getTimezoneOffset() * 60000);
-        const istDate = new Date(utc + (3600000 * 5.5));
-        const dateStr = istDate.toISOString().split('T')[0];
-        setSelectedDates([dateStr]);
+        setSelectedDates([getISTDateString()]);
     }, []);
 
     const { data, error, mutate } = useSWR<{ seats: SeatData[], userBookings?: UserBooking[] }>(
@@ -153,6 +158,7 @@ export default function Home() {
                     seatId: selectedSeat,
                     action: 'lock',
                     userId: user.id,
+                    userName: user.name,
                     date: selectedDates[0]
                 }),
             });
@@ -195,6 +201,7 @@ export default function Home() {
                     seatId: selectedSeat,
                     action: 'book-multi',
                     userId: user.id,
+                    userName: user.name,
                     dates,
                     startTime,
                     endTime
@@ -240,6 +247,7 @@ export default function Home() {
                     seatId: myLockedSeat.id,
                     action: 'book',
                     userId: user.id,
+                    userName: user.name,
                     date: selectedDates[0],
                     startTime,
                     endTime
@@ -390,27 +398,25 @@ export default function Home() {
                     <div className="flex-1 glass-panel rounded-2xl p-2 border border-white/10 flex items-center gap-1">
                         <button
                             onClick={() => {
-                                const todayStr = new Date(new Date().getTime() + (new Date().getTimezoneOffset() * 60000) + (3600000 * 5.5)).toISOString().split('T')[0];
-                                setSelectedDates([todayStr]);
+                                setSelectedDates([getISTDateString()]);
                                 setBookingMode('quick');
                                 setSelectedSeat(null);
                             }}
-                            className={`flex-1 py-3 px-4 rounded-xl text-sm font-bold transition-all ${selectedDates.length === 1 && selectedDates[0] === new Date(new Date().getTime() + (new Date().getTimezoneOffset() * 60000) + (3600000 * 5.5)).toISOString().split('T')[0] ? 'bg-emerald-500 text-black shadow-lg shadow-emerald-500/20' : 'text-white/40 hover:text-white hover:bg-white/5'}`}
+                            className={`flex-1 py-3 px-4 rounded-xl text-sm font-bold transition-all ${selectedDates.length === 1 && selectedDates[0] === getISTDateString() ? 'bg-emerald-500 text-black shadow-lg shadow-emerald-500/20' : 'text-white/40 hover:text-white hover:bg-white/5'}`}
                         >
                             Today
                         </button>
                         <button
                             onClick={() => {
-                                const tom = new Date(new Date().getTime() + (new Date().getTimezoneOffset() * 60000) + (3600000 * 5.5));
+                                const tom = new Date();
                                 tom.setDate(tom.getDate() + 1);
                                 if (tom.getDay() === 6) tom.setDate(tom.getDate() + 2); // Skip Sat to Mon
                                 if (tom.getDay() === 0) tom.setDate(tom.getDate() + 1); // Skip Sun to Mon
-                                const tomStr = tom.toISOString().split('T')[0];
-                                setSelectedDates([tomStr]);
+                                setSelectedDates([getISTDateString(tom)]);
                                 setBookingMode('quick');
                                 setSelectedSeat(null);
                             }}
-                            className={`flex-1 py-3 px-4 rounded-xl text-sm font-bold transition-all ${selectedDates.length === 1 && selectedDates[0] !== new Date(new Date().getTime() + (new Date().getTimezoneOffset() * 60000) + (3600000 * 5.5)).toISOString().split('T')[0] ? 'bg-emerald-500 text-black shadow-lg shadow-emerald-500/20' : 'text-white/40 hover:text-white hover:bg-white/5'}`}
+                            className={`flex-1 py-3 px-4 rounded-xl text-sm font-bold transition-all ${selectedDates.length === 1 && selectedDates[0] !== getISTDateString() ? 'bg-emerald-500 text-black shadow-lg shadow-emerald-500/20' : 'text-white/40 hover:text-white hover:bg-white/5'}`}
                         >
                             Tomorrow
                         </button>
@@ -488,10 +494,7 @@ export default function Home() {
                                 <button
                                     onClick={() => {
                                         setBookingMode('quick');
-                                        const today = new Date();
-                                        const utc = today.getTime() + (today.getTimezoneOffset() * 60000);
-                                        const istDate = new Date(utc + (3600000 * 5.5));
-                                        setSelectedDates([istDate.toISOString().split('T')[0]]);
+                                        setSelectedDates([getISTDateString()]);
                                         setSelectedSeat(null);
                                     }}
                                     className="px-3 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 text-[10px] font-bold uppercase tracking-widest transition-all w-fit"
