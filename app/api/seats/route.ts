@@ -37,10 +37,12 @@ export async function GET(request: Request) {
         const targetDates = datesParam ? datesParam.split(',') : [new Date().toISOString().split('T')[0]];
 
         // Fetch bookings for the given dates from Supabase
+        // We only care about confirmed bookings OR locks that haven't expired yet
         const { data: bookings, error } = await supabase
             .from('bookings')
             .select('*')
-            .in('date', targetDates);
+            .in('date', targetDates)
+            .or(`status.eq.booked,expires_at.gt.${new Date().toISOString()}`);
 
         if (error) {
             console.warn('Database error fetching bookings:', error);
@@ -53,26 +55,36 @@ export async function GET(request: Request) {
             const seatId = i + 1;
             const seatBookings = safeBookings.filter(b => b.seat_id === seatId);
 
-            // Check for conflict if time range is provided (Planned Path)
-            let isBooked = false;
+            // Seat status logic
+            let status: 'available' | 'booked' | 'locked' = 'available';
             let activeBooking = null;
 
-            if (startTime && endTime) {
-                activeBooking = seatBookings.find(b => checkTimingConflict(startTime, endTime, b.start_time, b.end_time));
-                isBooked = !!activeBooking;
+            // 1. Check for hard bookings (confirmed)
+            const confirmedBooking = seatBookings.find(b => b.status === 'booked' && (
+                !startTime || !endTime || checkTimingConflict(startTime, endTime, b.start_time, b.end_time)
+            ));
+
+            if (confirmedBooking) {
+                status = 'booked';
+                activeBooking = confirmedBooking;
             } else {
-                // Quick Path (Today/Tomorrow): Any booking on that day makes it "booked"
-                activeBooking = seatBookings[0];
-                isBooked = seatBookings.length > 0;
+                // 2. Check for active locks
+                const activeLock = seatBookings.find(b => b.status === 'locked' && new Date(b.expires_at) > new Date());
+                if (activeLock) {
+                    status = 'locked';
+                    activeBooking = activeLock;
+                }
             }
 
             return {
                 id: seatId,
-                status: isBooked ? 'booked' : 'available',
-                bookedBy: activeBooking?.user_id || null,
-                bookedUserName: activeBooking?.user_name || null,
+                status,
+                bookedBy: status === 'booked' ? activeBooking?.user_id : null,
+                bookedUserName: status === 'booked' ? activeBooking?.user_name : null,
                 startTime: activeBooking?.start_time || null,
                 endTime: activeBooking?.end_time || null,
+                lockedBy: status === 'locked' ? activeBooking?.user_id : null,
+                lockExpiresAt: status === 'locked' ? new Date(activeBooking?.expires_at).getTime() : null,
                 bookings: seatBookings.map(b => ({
                     userId: b.user_id,
                     userName: b.user_name,
@@ -85,12 +97,12 @@ export async function GET(request: Request) {
 
         // Filter bookings for the logged-in user (for the "My Bookings" tab)
         const userBookings = userId
-            ? safeBookings.filter(b => b.user_id === userId).map(b => ({
+            ? safeBookings.filter(b => b.user_id === userId && b.status === 'booked').map(b => ({
                 seatId: b.seat_id,
                 userId: b.user_id,
                 userName: b.user_name,
                 date: b.date,
-                time: b.start_time // Label as "time" for the frontend map
+                time: b.start_time
             }))
             : [];
 
@@ -106,34 +118,88 @@ export async function POST(request: Request) {
         const body = await request.json();
         const { action, seatId, userId, userName, date, dates, startTime, endTime } = body;
 
-        if (action === 'book-multi') {
-            const targetDates = dates || [date];
-
-            // Fetch potential conflicts for these seats and dates
-            const { data: existingBookings, error: fetchError } = await supabase
+        // --- QUICK PATH: LOCK ---
+        if (action === 'lock') {
+            // Check if seat is already booked/locked for this date
+            const { data: existing } = await supabase
                 .from('bookings')
                 .select('*')
                 .eq('seat_id', seatId)
-                .in('date', targetDates);
+                .eq('date', date)
+                .or(`status.eq.booked,expires_at.gt.${new Date().toISOString()}`)
+                .limit(1);
 
-            if (fetchError) throw fetchError;
-
-            // Check for overlaps
-            for (const targetDate of targetDates) {
-                const dayBookings = existingBookings.filter(b => b.date === targetDate);
-                const hasConflict = dayBookings.some(b => checkTimingConflict(startTime, endTime, b.start_time, b.end_time));
-
-                if (hasConflict) {
-                    return NextResponse.json({ message: `Conflict on ${targetDate}` }, { status: 400 });
-                }
+            if (existing && existing.length > 0) {
+                return NextResponse.json({ error: 'Seat is not available' }, { status: 400 });
             }
 
-            // Insert bookings into Supabase
+            const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+            const { error } = await supabase
+                .from('bookings')
+                .insert([{
+                    seat_id: seatId,
+                    user_id: userId,
+                    user_name: userName || 'Unknown',
+                    date: date,
+                    status: 'locked',
+                    expires_at: expiresAt,
+                    start_time: '09:00 AM', // Defaults
+                    end_time: '06:00 PM'
+                }]);
+
+            if (error) throw error;
+            return NextResponse.json({ message: 'Seat locked' });
+        }
+
+        // --- QUICK PATH: CONFIRM BOOKING ---
+        if (action === 'book') {
+            const { error } = await supabase
+                .from('bookings')
+                .update({
+                    status: 'booked',
+                    expires_at: null,
+                    start_time: startTime,
+                    end_time: endTime
+                })
+                .eq('seat_id', seatId)
+                .eq('user_id', userId)
+                .eq('date', date)
+                .eq('status', 'locked');
+
+            if (error) throw error;
+
+            // Log to Google Sheets
+            appendBookings([{
+                employeeName: userName || 'Unknown',
+                seatNo: seatId,
+                bookingDate: date,
+                duration: `${startTime} - ${endTime}`
+            }]).catch(err => console.error('Sheet logging failed:', err));
+
+            return NextResponse.json({ message: 'Booking confirmed' });
+        }
+
+        // --- PLANNED PATH: MULTI-DATE ---
+        if (action === 'book-multi') {
+            const targetDates = dates || [date];
+            const { data: conflicts } = await supabase
+                .from('bookings')
+                .select('date')
+                .eq('seat_id', seatId)
+                .in('date', targetDates)
+                .or(`status.eq.booked,expires_at.gt.${new Date().toISOString()}`);
+
+            if (conflicts && conflicts.length > 0) {
+                const conflictDates = conflicts.map(c => c.date).join(', ');
+                return NextResponse.json({ error: `Conflict on: ${conflictDates}` }, { status: 400 });
+            }
+
             const newBookings = targetDates.map((d: string) => ({
                 seat_id: seatId,
                 user_id: userId,
-                user_name: userName,
+                user_name: userName || 'Unknown',
                 date: d,
+                status: 'booked',
                 start_time: startTime,
                 end_time: endTime
             }));
@@ -154,11 +220,11 @@ export async function POST(request: Request) {
 
             appendBookings(bookingsToLog).catch(err => console.error('Sheet logging failed:', err));
 
-            return NextResponse.json({ message: 'Bookings successful' });
+            return NextResponse.json({ message: 'Bookings successful', success: targetDates });
         }
 
-        if (action === 'cancel-lock') {
-            // Delete the booking from Supabase
+        // --- CANCEL / RELEASE ---
+        if (action === 'release' || action === 'cancel') {
             const { error } = await supabase
                 .from('bookings')
                 .delete()
@@ -167,7 +233,7 @@ export async function POST(request: Request) {
                 .eq('user_id', userId);
 
             if (error) throw error;
-            return NextResponse.json({ message: 'Booking cancelled' });
+            return NextResponse.json({ message: 'Action successful' });
         }
 
         return NextResponse.json({ message: 'Invalid action' }, { status: 400 });
