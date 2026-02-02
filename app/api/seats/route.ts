@@ -39,12 +39,16 @@ export async function GET(request: Request) {
             .select('*')
             .eq('date', date || new Date().toISOString().split('T')[0]);
 
-        if (error) throw error;
+        if (error) {
+            console.warn('Database error fetching bookings:', error);
+        }
+
+        const safeBookings = bookings || [];
 
         // Map bookings to seats
         const seats = Array.from({ length: TOTAL_SEATS }, (_, i) => {
             const seatId = i + 1;
-            const seatBookings = bookings.filter(b => b.seat_id === seatId);
+            const seatBookings = safeBookings.filter(b => b.seat_id === seatId);
 
             // Check for conflict if time range is provided
             let isBooked = seatBookings.length > 0;
