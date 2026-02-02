@@ -6,12 +6,17 @@ const CREDENTIALS_PATH = path.join(process.cwd(), 'credentials/google-sheets-cre
 
 async function getGoogleSheetsClient() {
     try {
-        if (!fs.existsSync(CREDENTIALS_PATH)) {
+        let credentials;
+        const envCredentials = process.env.GOOGLE_SERVICE_ACCOUNT_CREDENTIALS;
+
+        if (envCredentials) {
+            credentials = JSON.parse(envCredentials);
+        } else if (fs.existsSync(CREDENTIALS_PATH)) {
+            credentials = JSON.parse(fs.readFileSync(CREDENTIALS_PATH, 'utf8'));
+        } else {
             console.warn('Google Sheets credentials not found. Skipping Google Sheets logging.');
             return null;
         }
-
-        const credentials = JSON.parse(fs.readFileSync(CREDENTIALS_PATH, 'utf8'));
 
         const auth = new google.auth.GoogleAuth({
             credentials,

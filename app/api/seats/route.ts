@@ -178,12 +178,16 @@ export async function POST(request: Request) {
             if (error) throw error;
 
             // Log to Google Sheets
-            appendBookings([{
-                employeeName: userName || 'Unknown',
-                seatNo: seatId,
-                bookingDate: date,
-                duration: `${startTime} - ${endTime}`
-            }]).catch(err => console.error('Sheet logging failed:', err));
+            try {
+                await appendBookings([{
+                    employeeName: userName || 'Unknown',
+                    seatNo: seatId,
+                    bookingDate: date,
+                    duration: `${startTime} - ${endTime}`
+                }]);
+            } catch (err) {
+                console.error('Sheet logging failed:', err);
+            }
 
             return NextResponse.json({ message: 'Booking confirmed' });
         }
@@ -220,14 +224,18 @@ export async function POST(request: Request) {
             if (insertError) throw insertError;
 
             // Log to Google Sheets
-            const bookingsToLog = targetDates.map((targetDate: string) => ({
-                employeeName: userName || 'Unknown',
-                seatNo: seatId,
-                bookingDate: targetDate,
-                duration: `${startTime} - ${endTime}`
-            }));
+            try {
+                const bookingsToLog = targetDates.map((targetDate: string) => ({
+                    employeeName: userName || 'Unknown',
+                    seatNo: seatId,
+                    bookingDate: targetDate,
+                    duration: `${startTime} - ${endTime}`
+                }));
 
-            appendBookings(bookingsToLog).catch(err => console.error('Sheet logging failed:', err));
+                await appendBookings(bookingsToLog);
+            } catch (err) {
+                console.error('Sheet logging failed:', err);
+            }
 
             return NextResponse.json({ message: 'Bookings successful', success: targetDates });
         }
