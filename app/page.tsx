@@ -10,7 +10,10 @@ import BookingModal from './components/BookingModal';
 import TimeSelectionModal from './components/TimeSelectionModal';
 import { useRouter } from 'next/navigation';
 
-const fetcher = (url: string) => fetch(url).then((res) => res.json());
+const fetcher = (url: string) => fetch(url).then((res) => {
+    if (!res.ok) return res.json().then(e => { throw new Error(e.message || 'Error fetching data') });
+    return res.json();
+});
 
 interface SeatData {
     id: number;
@@ -300,11 +303,26 @@ export default function Home() {
         );
     }
 
-    if (error) return <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 flex items-center justify-center text-red-400">Failed to load seats.</div>;
+    if (error) return (
+        <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 flex items-center justify-center text-red-400 p-4 text-center">
+            <div className="max-w-md">
+                <div className="text-4xl mb-4">⚠️</div>
+                <div className="text-xl font-bold text-white mb-2">Connection Issue</div>
+                <div className="text-sm opacity-70 mb-6">{error.message}</div>
+                <button
+                    onClick={() => window.location.reload()}
+                    className="px-6 py-2 bg-white/10 hover:bg-white/20 rounded-xl text-white transition-all"
+                >
+                    Try Refreshing
+                </button>
+            </div>
+        </div>
+    );
 
     if (!user) return null; // Final safety check
 
-    const availableCount = seats?.filter(s => s.status === 'available').length || 0;
+    const isSeatsValid = Array.isArray(seats);
+    const availableCount = isSeatsValid ? seats.filter(s => s.status === 'available').length : 0;
 
     return (
         <main className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950 text-white pb-24">
@@ -485,7 +503,7 @@ export default function Home() {
                     </div>
 
                     <div className="space-y-4 lg:space-y-5">
-                        {!seats ? (
+                        {!isSeatsValid ? (
                             <div className="grid grid-cols-5 gap-3">
                                 {Array.from({ length: 20 }).map((_, i) => (
                                     <div key={i} className="aspect-[4/5] rounded-xl bg-white/5 animate-pulse" />
