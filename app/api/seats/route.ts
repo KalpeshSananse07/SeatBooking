@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { appendBookings } from '@/lib/googleSheets';
+import { appendBookings, removeBooking } from '@/lib/googleSheets';
 
 const TOTAL_SEATS = 20;
 
@@ -250,6 +250,14 @@ export async function POST(request: Request) {
                 .eq('user_id', userId);
 
             if (error) throw error;
+
+            // Sync with Google Sheets
+            try {
+                await removeBooking(seatId, date);
+            } catch (err) {
+                console.error('Sheet removal failed:', err);
+            }
+
             return NextResponse.json({ message: 'Action successful' });
         }
 

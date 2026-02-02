@@ -99,7 +99,7 @@ export async function appendBookings(bookings: { employeeName: string, seatNo: n
     }
 }
 
-export async function removeBooking(seatNo: number) {
+export async function removeBooking(seatNo: number, bookingDate: string) {
     try {
         const sheets = await getGoogleSheetsClient();
         if (!sheets) return;
@@ -119,19 +119,19 @@ export async function removeBooking(seatNo: number) {
         const rows = response.data.values;
         if (!rows || rows.length === 0) return;
 
-        // Find the row index with matching seat number (column B, index 1)
+        // Find the row index with matching seat (B) AND date (C)
         const rowIndex = rows.findIndex((row, index) => {
-            // Skip header row
-            if (index === 0) return false;
-            return row[1] && parseInt(row[1].toString()) === seatNo;
+            if (index === 0) return false; // Skip header
+            const rowSeat = row[1] ? parseInt(row[1].toString()) : null;
+            const rowDate = row[2] ? row[2].toString().trim() : null;
+            return rowSeat === seatNo && rowDate === bookingDate;
         });
 
         if (rowIndex === -1) {
-            console.log(`Seat ${seatNo} not found in Google Sheet`);
+            console.log(`Booking for seat ${seatNo} on ${bookingDate} not found in Google Sheet`);
             return;
         }
 
-        // Delete the row (rowIndex is 0-based, but sheet rows are 1-based)
         const sheetRowNumber = rowIndex + 1;
 
         await sheets.spreadsheets.batchUpdate({
