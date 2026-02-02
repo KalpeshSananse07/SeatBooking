@@ -1,34 +1,33 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
-import { v4 as uuidv4 } from 'uuid';
-
-const usersFilePath = path.join(process.cwd(), 'data/users.json');
+import { supabase } from '@/lib/supabase';
 
 export async function POST(request: Request) {
     try {
         const { email, name } = await request.json();
 
-        if (!fs.existsSync(path.dirname(usersFilePath))) {
-            fs.mkdirSync(path.dirname(usersFilePath), { recursive: true });
-        }
+        // Check if user already exists
+        const { data: existingUser, error: queryError } = await supabase
+            .from('users')
+            .select('*')
+            .eq('email', email)
+            .single();
 
-        let users = [];
-        if (fs.existsSync(usersFilePath)) {
-            users = JSON.parse(fs.readFileSync(usersFilePath, 'utf8'));
-        }
-
-        if (users.find((u: any) => u.email === email)) {
+        if (existingUser) {
             return NextResponse.json({ message: 'User already exists' }, { status: 400 });
         }
 
-        const newUser = { id: uuidv4(), name, email };
-        users.push(newUser);
+        // Insert new user
+        const { data: newUser, error: insertError } = await supabase
+            .from('users')
+            .insert([{ email, name }])
+            .select()
+            .single();
 
-        fs.writeFileSync(usersFilePath, JSON.stringify(users, null, 2));
+        if (insertError) throw insertError;
 
         return NextResponse.json({ user: newUser });
-    } catch (e) {
-        return NextResponse.json({ message: 'Internal server error' }, { status: 500 });
+    } catch (e: any) {
+        console.error('Signup error:', e);
+        return NextResponse.json({ message: e.message || 'Internal server error' }, { status: 500 });
     }
 }

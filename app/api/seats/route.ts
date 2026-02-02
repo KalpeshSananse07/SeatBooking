@@ -1,391 +1,149 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
-import { appendBooking, appendBookings, removeBooking } from '@/lib/googleSheets';
+import { supabase } from '@/lib/supabase';
+import { appendBookings } from '@/lib/googleSheets';
 
-const dataFilePath = path.join(process.cwd(), 'data/seats.json');
-const usersFilePath = path.join(process.cwd(), 'data/users.json');
-
-interface Booking {
-    userId: string;
-    userName: string;
-    date: string; // YYYY-MM-DD
-    time: string; // HH:MM AM/PM (Creation time)
-    startTime?: string; // HH:MM AM/PM
-    endTime?: string; // HH:MM AM/PM
-    lockedUntil?: number; // timestamp
-}
-
-interface Seat {
-    id: number;
-    bookings: Booking[];
-}
-
-function getSeats(): Seat[] {
-    if (!fs.existsSync(dataFilePath)) return [];
-    try {
-        const fileData = fs.readFileSync(dataFilePath, 'utf8');
-        return JSON.parse(fileData);
-    } catch (e) {
-        return [];
-    }
-}
-
-function saveSeats(seats: Seat[]) {
-    fs.writeFileSync(dataFilePath, JSON.stringify(seats, null, 2));
-}
-
-function getUserName(userId: string): string | null {
-    if (!fs.existsSync(usersFilePath)) return null;
-    try {
-        const fileData = fs.readFileSync(usersFilePath, 'utf8');
-        const users = JSON.parse(fileData);
-        const user = users.find((u: any) => u.id === userId);
-        return user ? user.name : null;
-    } catch (e) {
-        return null;
-    }
-}
-
-function getISTDate() {
-    const d = new Date();
-    const utc = d.getTime() + (d.getTimezoneOffset() * 60000);
-    const nd = new Date(utc + (3600000 * 5.5));
-    return nd.toISOString().split('T')[0]; // YYYY-MM-DD
-}
+const TOTAL_SEATS = 20;
 
 function getISTTime() {
-    const d = new Date();
-    const utc = d.getTime() + (d.getTimezoneOffset() * 60000);
-    const nd = new Date(utc + (3600000 * 5.5));
-    return nd.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+    return new Date(new Date().getTime() + (new Date().getTimezoneOffset() * 60000) + (3600000 * 5.5))
+        .toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
 }
 
-// Converts "HH:MM AM/PM" to minutes from midnight
-function parseTime(timeStr: string): number {
-    const [time, modifier] = timeStr.split(' ');
+function timeToMinutes(timeStr: string) {
+    if (!timeStr) return 0;
+    const [time, period] = timeStr.split(' ');
     let [hours, minutes] = time.split(':').map(Number);
-    if (modifier === 'PM' && hours < 12) hours += 12;
-    if (modifier === 'AM' && hours === 12) hours = 0;
+    if (period.toLowerCase() === 'pm' && hours !== 12) hours += 12;
+    if (period.toLowerCase() === 'am' && hours === 12) hours = 0;
     return hours * 60 + minutes;
 }
 
-function doRangesOverlap(s1: string, e1: string, s2: string, e2: string): boolean {
-    const start1 = parseTime(s1);
-    const end1 = parseTime(e1);
-    const start2 = parseTime(s2);
-    const end2 = parseTime(e2);
-    return Math.max(start1, start2) < Math.min(end1, end2);
-}
-
-// Clean up expired locks
-function cleanupExpiredLocks(seats: Seat[]) {
-    const now = Date.now();
-    let changed = false;
-
-    seats.forEach(seat => {
-        const initialLength = seat.bookings.length;
-        seat.bookings = seat.bookings.filter(booking => {
-            if (booking.lockedUntil && booking.lockedUntil < now) {
-                return false; // Remove expired locks
-            }
-            return true;
-        });
-        if (seat.bookings.length !== initialLength) {
-            changed = true;
-        }
-    });
-
-    return changed;
+function checkTimingConflict(start1: string, end1: string, start2: string, end2: string) {
+    const s1 = timeToMinutes(start1);
+    const e1 = timeToMinutes(end1);
+    const s2 = timeToMinutes(start2);
+    const e2 = timeToMinutes(end2);
+    return s1 < e2 && s2 < e1;
 }
 
 export async function GET(request: Request) {
-    const { searchParams } = new URL(request.url);
-    const date = searchParams.get('date');
-    const userId = searchParams.get('userId');
-    const seatId = searchParams.get('seatId');
-    const startTime = searchParams.get('startTime');
-    const endTime = searchParams.get('endTime');
-
     try {
-        const seats = getSeats();
-        cleanupExpiredLocks(seats);
+        const { searchParams } = new URL(request.url);
+        const date = searchParams.get('date');
+        const startTime = searchParams.get('startTime');
+        const endTime = searchParams.get('endTime');
 
-        // Multiple dates support
-        const datesParam = searchParams.get('dates');
-        const targetDates = datesParam ? datesParam.split(',') : [date || getISTDate()];
+        // Fetch bookings for the given date from Supabase
+        const { data: bookings, error } = await supabase
+            .from('bookings')
+            .select('*')
+            .eq('date', date || new Date().toISOString().split('T')[0]);
 
-        // If seatId is provided, return bookings for requested dates
-        if (seatId) {
-            const seat = seats.find(s => s.id === parseInt(seatId));
-            if (!seat) return NextResponse.json({ error: 'Seat not found' }, { status: 404 });
+        if (error) throw error;
 
-            const activeBookings = seat.bookings.filter(b =>
-                targetDates.includes(b.date) && (!b.lockedUntil || b.lockedUntil > Date.now())
-            );
+        // Map bookings to seats
+        const seats = Array.from({ length: TOTAL_SEATS }, (_, i) => {
+            const seatId = i + 1;
+            const seatBookings = bookings.filter(b => b.seat_id === seatId);
 
-            return NextResponse.json({
-                seatId: seat.id,
-                bookings: activeBookings
-            });
-        }
-
-        const response = seats.map((seat: Seat) => {
-            // A seat is available only if it's free on ALL target dates for the requested time range
-            const relevantBookings = seat.bookings.filter(b => {
-                const dateMatch = targetDates.includes(b.date);
-                if (!dateMatch) return false;
-
-                // If startTime/endTime provided, filter by range overlap
-                if (startTime && endTime && b.startTime && b.endTime) {
-                    return doRangesOverlap(startTime, endTime, b.startTime, b.endTime);
-                }
-                // If it's a lock, it blocks the whole day for now (simplicity) OR we can make locks time-aware too
-                return true;
-            });
-
-            const activeBookings = relevantBookings.filter(b => !b.lockedUntil || b.lockedUntil > Date.now());
-
-            const isBooked = activeBookings.some(b => !b.lockedUntil);
-            const isLocked = activeBookings.some(b => b.lockedUntil && b.lockedUntil > Date.now());
-
-            const mainBooking = activeBookings[0];
+            // Check for conflict if time range is provided
+            let isBooked = seatBookings.length > 0;
+            if (isBooked && startTime && endTime) {
+                isBooked = seatBookings.some(b => checkTimingConflict(startTime, endTime, b.start_time, b.end_time));
+            }
 
             return {
-                id: seat.id,
-                dates: targetDates,
-                status: activeBookings.length > 0 ? (isLocked ? 'locked' : 'booked') : 'available',
-                bookedBy: isBooked ? activeBookings.find(b => !b.lockedUntil)?.userId : null,
-                isAvailable: activeBookings.length === 0,
-                bookedUserName: mainBooking?.userName,
-                startTime: mainBooking?.startTime,
-                endTime: mainBooking?.endTime,
-                lockedBy: isLocked ? activeBookings.find(b => b.lockedUntil)?.userId : null,
-                lockExpiresAt: isLocked ? activeBookings.find(b => b.lockedUntil)?.lockedUntil : null
+                id: seatId,
+                status: isBooked ? 'booked' : 'available',
+                bookings: seatBookings.map(b => ({
+                    userId: b.user_id,
+                    userName: b.user_name,
+                    date: b.date,
+                    startTime: b.start_time,
+                    endTime: b.end_time
+                }))
             };
         });
 
-        if (userId) {
-            const userBookings = seats.flatMap(s =>
-                s.bookings
-                    .filter(b => b.userId === userId && (!b.lockedUntil || b.lockedUntil > Date.now()))
-                    .map(b => ({
-                        seatId: s.id,
-                        userId: b.userId,
-                        userName: b.userName,
-                        date: b.date,
-                        time: b.time,
-                        isLocked: !!b.lockedUntil
-                    }))
-            );
-            return NextResponse.json({ seats: response, userBookings });
-        }
-
-        return NextResponse.json(response);
-    } catch (error) {
-        console.error(error);
-        return NextResponse.json({ error: 'Failed to fetch seats' }, { status: 500 });
+        return NextResponse.json(seats);
+    } catch (e: any) {
+        console.error('GET seats error:', e);
+        return NextResponse.json({ message: 'Failed to fetch seats' }, { status: 500 });
     }
 }
 
 export async function POST(request: Request) {
     try {
         const body = await request.json();
-        const { seatId, action, userId, date: requestDate, dates } = body;
+        const { action, seatId, userId, userName, date, dates, startTime, endTime } = body;
 
-        if (!seatId || !action || !userId) {
-            return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
-        }
+        if (action === 'book-multi') {
+            const targetDates = dates || [date];
 
-        const seats = getSeats();
-        cleanupExpiredLocks(seats);
+            // Fetch potential conflicts for these seats and dates
+            const { data: existingBookings, error: fetchError } = await supabase
+                .from('bookings')
+                .select('*')
+                .eq('seat_id', seatId)
+                .in('date', targetDates);
 
-        const seat = seats.find((s: Seat) => s.id === seatId);
-        if (!seat) {
-            return NextResponse.json({ error: 'Seat not found' }, { status: 404 });
-        }
+            if (fetchError) throw fetchError;
 
-        const date = requestDate || getISTDate();
-        const now = Date.now();
+            // Check for overlaps
+            for (const targetDate of targetDates) {
+                const dayBookings = existingBookings.filter(b => b.date === targetDate);
+                const hasConflict = dayBookings.some(b => checkTimingConflict(startTime, endTime, b.start_time, b.end_time));
 
-        // Handle multi-date booking
-        if (action === 'book-multi' && dates && Array.isArray(dates)) {
-            const { startTime, endTime } = body;
-            const userName = getUserName(userId);
-            const conflicts: string[] = [];
-            const success: string[] = [];
-
-            // First, check for conflicts on all dates
-            for (const targetDate of dates) {
-                // Check if this seat is already booked on this date with an overlapping time
-                const conflictingBooking = seat.bookings.find((b: Booking) => {
-                    if (b.date !== targetDate) return false;
-                    if (b.lockedUntil && b.lockedUntil < now) return false;
-
-                    // If either is missing time range (legacy or lock), it's a conflict for the whole day
-                    if (!b.startTime || !b.endTime || !startTime || !endTime) return true;
-
-                    return doRangesOverlap(startTime, endTime, b.startTime, b.endTime);
-                });
-
-                if (conflictingBooking) {
-                    if (conflictingBooking.userId === userId) {
-                        conflicts.push(`${targetDate}: You already have a booking that overlaps with this time`);
-                    } else {
-                        conflicts.push(`${targetDate}: Overlaps with ${conflictingBooking.userName}'s booking (${conflictingBooking.startTime} - ${conflictingBooking.endTime})`);
-                    }
-                    continue;
-                }
-
-                // Check if user has booked ANY other seat on this date with an overlapping time
-                const userConflictingSeat = seats.find((s: any) =>
-                    s.bookings.find((b: Booking) => {
-                        if (b.userId !== userId || b.date !== targetDate) return false;
-                        if (b.lockedUntil && b.lockedUntil < now) return false;
-                        if (!b.startTime || !b.endTime || !startTime || !endTime) return true;
-                        return doRangesOverlap(startTime, endTime, b.startTime, b.endTime);
-                    })
-                );
-
-                if (userConflictingSeat) {
-                    conflicts.push(`${targetDate}: You already booked seat ${userConflictingSeat.id} for an overlapping time`);
-                    continue;
+                if (hasConflict) {
+                    return NextResponse.json({ message: `Conflict on ${targetDate}` }, { status: 400 });
                 }
             }
 
-            // If there are conflicts, return them
-            if (conflicts.length > 0) {
-                return NextResponse.json({
-                    error: 'Some dates have conflicts',
-                    conflicts,
-                    success: []
-                }, { status: 409 });
-            }
+            // Insert bookings into Supabase
+            const newBookings = targetDates.map((d: string) => ({
+                seat_id: seatId,
+                user_id: userId,
+                user_name: userName,
+                date: d,
+                start_time: startTime,
+                end_time: endTime
+            }));
 
-            // No conflicts - book all dates
-            const currentTime = getISTTime();
-            const bookingsToLog = [];
+            const { error: insertError } = await supabase
+                .from('bookings')
+                .insert(newBookings);
 
-            for (const targetDate of dates) {
-                seat.bookings.push({
-                    userId,
-                    userName: userName || 'Unknown',
-                    date: targetDate,
-                    time: currentTime,
-                    startTime,
-                    endTime
-                });
-                success.push(targetDate);
-
-                bookingsToLog.push({
-                    employeeName: userName || 'Unknown',
-                    seatNo: seat.id,
-                    bookingDate: targetDate,
-                    duration: `${startTime} - ${endTime}`
-                });
-            }
-
-            saveSeats(seats);
-
-            // Log all bookings in one single batch request
-            if (bookingsToLog.length > 0) {
-                await appendBookings(bookingsToLog);
-            }
-
-            return NextResponse.json({
-                message: `Successfully booked ${success.length} dates from ${startTime} to ${endTime}`,
-                success,
-                conflicts: []
-            });
-        }
-        else if (action === 'lock') {
-            // Check if seat is already booked or locked for this date
-            const existingBooking = seat.bookings.find(b => b.date === date);
-            if (existingBooking) {
-                return NextResponse.json({ error: 'Seat is not available for this date' }, { status: 409 });
-            }
-
-            // Check if user already has a booking for this date
-            const userHasBooking = seats.some(s =>
-                s.bookings.some(b => b.userId === userId && b.date === date && !b.lockedUntil)
-            );
-            if (userHasBooking) {
-                return NextResponse.json({ error: 'You already have a seat booked for this date' }, { status: 403 });
-            }
-
-            // Check if user has another lock
-            const userHasLock = seats.some(s =>
-                s.bookings.some(b => b.userId === userId && b.date === date && b.lockedUntil)
-            );
-            if (userHasLock) {
-                return NextResponse.json({ error: 'You already have a seat locked. Please confirm or cancel it first.' }, { status: 403 });
-            }
-
-            const userName = getUserName(userId);
-
-            // Add lock
-            seat.bookings.push({
-                userId,
-                userName: userName || 'Unknown',
-                date,
-                time: getISTTime(),
-                lockedUntil: now + 300000, // 5 minutes (user request)
-            });
-        }
-        else if (action === 'book') {
-            const { startTime, endTime } = body;
-            const lockIndex = seat.bookings.findIndex(
-                b => b.userId === userId && b.date === date && b.lockedUntil
-            );
-
-            if (lockIndex === -1) {
-                return NextResponse.json({ error: 'No lock found for this seat' }, { status: 404 });
-            }
-
-            const booking = seat.bookings[lockIndex];
-            delete booking.lockedUntil; // Convert lock to booking
-            booking.time = getISTTime(); // Creation time
-            booking.startTime = startTime;
-            booking.endTime = endTime;
+            if (insertError) throw insertError;
 
             // Log to Google Sheets
-            appendBooking(booking.userName, seatId, booking.date, `${startTime} - ${endTime}`).catch(err => {
-                console.error('Failed to log to Google Sheets:', err);
-            });
-        }
-        else if (action === 'release') {
-            const lockIndex = seat.bookings.findIndex(
-                b => b.userId === userId && b.date === date && b.lockedUntil
-            );
+            const bookingsToLog = targetDates.map((targetDate: string) => ({
+                employeeName: userName || 'Unknown',
+                seatNo: seatId,
+                bookingDate: targetDate,
+                duration: `${startTime} - ${endTime}`
+            }));
 
-            if (lockIndex === -1) {
-                return NextResponse.json({ error: 'No lock found' }, { status: 404 });
-            }
+            appendBookings(bookingsToLog).catch(err => console.error('Sheet logging failed:', err));
 
-            seat.bookings.splice(lockIndex, 1);
-        }
-        else if (action === 'cancel') {
-            const bookingIndex = seat.bookings.findIndex(
-                b => b.userId === userId && b.date === date && !b.lockedUntil
-            );
-
-            if (bookingIndex === -1) {
-                return NextResponse.json({ error: 'No booking found' }, { status: 404 });
-            }
-
-            seat.bookings.splice(bookingIndex, 1);
-
-            // Remove from Google Sheets
-            removeBooking(seatId).catch(err => {
-                console.error('Failed to remove from Google Sheets:', err);
-            });
+            return NextResponse.json({ message: 'Bookings successful' });
         }
 
-        saveSeats(seats);
-        return NextResponse.json({ success: true });
+        if (action === 'cancel-lock') {
+            // Delete the booking from Supabase
+            const { error } = await supabase
+                .from('bookings')
+                .delete()
+                .eq('seat_id', seatId)
+                .eq('date', date)
+                .eq('user_id', userId);
 
-    } catch (error) {
-        console.error(error);
-        return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+            if (error) throw error;
+            return NextResponse.json({ message: 'Booking cancelled' });
+        }
+
+        return NextResponse.json({ message: 'Invalid action' }, { status: 400 });
+    } catch (e: any) {
+        console.error('POST seats error:', e);
+        return NextResponse.json({ message: e.message || 'Internal server error' }, { status: 500 });
     }
 }

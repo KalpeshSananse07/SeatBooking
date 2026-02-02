@@ -1,26 +1,24 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
-
-const usersFilePath = path.join(process.cwd(), 'data/users.json');
+import { supabase } from '@/lib/supabase';
 
 export async function POST(request: Request) {
     try {
         const { email, name } = await request.json();
 
-        if (!fs.existsSync(usersFilePath)) {
-            return NextResponse.json({ message: 'User not found' }, { status: 404 });
-        }
+        const { data: user, error } = await supabase
+            .from('users')
+            .select('*')
+            .eq('email', email)
+            .eq('name', name)
+            .single();
 
-        const users = JSON.parse(fs.readFileSync(usersFilePath, 'utf8'));
-        const user = users.find((u: any) => u.email === email && u.name === name);
-
-        if (!user) {
+        if (error || !user) {
             return NextResponse.json({ message: 'Invalid credentials' }, { status: 401 });
         }
 
         return NextResponse.json({ user });
-    } catch (e) {
+    } catch (e: any) {
+        console.error('Login error:', e);
         return NextResponse.json({ message: 'Internal server error' }, { status: 500 });
     }
 }
