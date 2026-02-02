@@ -29,15 +29,18 @@ function checkTimingConflict(start1: string, end1: string, start2: string, end2:
 export async function GET(request: Request) {
     try {
         const { searchParams } = new URL(request.url);
-        const date = searchParams.get('date');
+        const datesParam = searchParams.get('dates');
+        const userId = searchParams.get('userId');
         const startTime = searchParams.get('startTime');
         const endTime = searchParams.get('endTime');
 
-        // Fetch bookings for the given date from Supabase
+        const targetDates = datesParam ? datesParam.split(',') : [new Date().toISOString().split('T')[0]];
+
+        // Fetch bookings for the given dates from Supabase
         const { data: bookings, error } = await supabase
             .from('bookings')
             .select('*')
-            .eq('date', date || new Date().toISOString().split('T')[0]);
+            .in('date', targetDates);
 
         if (error) {
             console.warn('Database error fetching bookings:', error);
@@ -50,15 +53,26 @@ export async function GET(request: Request) {
             const seatId = i + 1;
             const seatBookings = safeBookings.filter(b => b.seat_id === seatId);
 
-            // Check for conflict if time range is provided
-            let isBooked = seatBookings.length > 0;
-            if (isBooked && startTime && endTime) {
-                isBooked = seatBookings.some(b => checkTimingConflict(startTime, endTime, b.start_time, b.end_time));
+            // Check for conflict if time range is provided (Planned Path)
+            let isBooked = false;
+            let activeBooking = null;
+
+            if (startTime && endTime) {
+                activeBooking = seatBookings.find(b => checkTimingConflict(startTime, endTime, b.start_time, b.end_time));
+                isBooked = !!activeBooking;
+            } else {
+                // Quick Path (Today/Tomorrow): Any booking on that day makes it "booked"
+                activeBooking = seatBookings[0];
+                isBooked = seatBookings.length > 0;
             }
 
             return {
                 id: seatId,
                 status: isBooked ? 'booked' : 'available',
+                bookedBy: activeBooking?.user_id || null,
+                bookedUserName: activeBooking?.user_name || null,
+                startTime: activeBooking?.start_time || null,
+                endTime: activeBooking?.end_time || null,
                 bookings: seatBookings.map(b => ({
                     userId: b.user_id,
                     userName: b.user_name,
@@ -69,7 +83,18 @@ export async function GET(request: Request) {
             };
         });
 
-        return NextResponse.json(seats);
+        // Filter bookings for the logged-in user (for the "My Bookings" tab)
+        const userBookings = userId
+            ? safeBookings.filter(b => b.user_id === userId).map(b => ({
+                seatId: b.seat_id,
+                userId: b.user_id,
+                userName: b.user_name,
+                date: b.date,
+                time: b.start_time // Label as "time" for the frontend map
+            }))
+            : [];
+
+        return NextResponse.json({ seats, userBookings });
     } catch (e: any) {
         console.error('GET seats error:', e);
         return NextResponse.json({ message: 'Failed to fetch seats' }, { status: 500 });
