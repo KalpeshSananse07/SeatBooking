@@ -20,6 +20,11 @@ async function getGoogleSheetsClient() {
             return null;
         }
 
+        // Fix for Vercel mangled private keys
+        if (credentials.private_key) {
+            credentials.private_key = credentials.private_key.replace(/\\n/g, '\n');
+        }
+
         const auth = new google.auth.GoogleAuth({
             credentials,
             scopes: ['https://www.googleapis.com/auth/spreadsheets'],
