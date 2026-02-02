@@ -1,0 +1,42 @@
+[
+  {
+    "id": "940192d2-c2da-47ac-9e81-df900a8f9eeb",
+    "email": "kalpesh@email.com",
+    "name": "kalpesh"
+  },
+  {
+    "id": "0e9e9c69-5bff-441e-a69e-5c20e900fd6f",
+    "email": "akshay@email.com",
+    "name": "akshay"
+  },
+  {
+    "id": "e1cdd299-49c6-4abd-8f65-802bd1716f4d",
+    "name": "alex",
+    "email": "alex@email.com"
+  },
+  {
+    "id": "1c54d28c-c255-4a7f-abeb-342b2e5db388",
+    "name": "ksa",
+    "email": "ksa@example.com"
+  },
+  {
+    "id": "316c7b82-c2f6-4b1a-8ebd-86ef4e67983f",
+    "name": "test",
+    "email": "test@email.com"
+  },
+  {
+    "id": "1b8b6b4a-dd6e-435f-928c-1183b777de52",
+    "name": "test1",
+    "email": "test1@email.com"
+  },
+  {
+    "id": "bc18057f-03e6-401e-a5ac-0bf5e2870ff8",
+    "name": "test2",
+    "email": "test2@gmail.com"
+  },
+  {
+    "id": "5b65ca8c-25ca-4b74-b424-829d72698a63",
+    "name": "test3",
+    "email": "test3@gmail.com"
+  }
+]

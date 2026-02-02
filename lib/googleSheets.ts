@@ -1,0 +1,154 @@
+import { google } from 'googleapis';
+import path from 'path';
+import fs from 'fs';
+
+const CREDENTIALS_PATH = path.join(process.cwd(), 'credentials/google-sheets-credentials.json');
+
+async function getGoogleSheetsClient() {
+    try {
+        if (!fs.existsSync(CREDENTIALS_PATH)) {
+            console.warn('Google Sheets credentials not found. Skipping Google Sheets logging.');
+            return null;
+        }
+
+        const credentials = JSON.parse(fs.readFileSync(CREDENTIALS_PATH, 'utf8'));
+
+        const auth = new google.auth.GoogleAuth({
+            credentials,
+            scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+        });
+
+        const sheets = google.sheets({ version: 'v4', auth });
+        return sheets;
+    } catch (error) {
+        console.error('Error initializing Google Sheets client:', error);
+        return null;
+    }
+}
+
+export async function initializeSheet() {
+    try {
+        const sheets = await getGoogleSheetsClient();
+        if (!sheets) return;
+
+        const spreadsheetId = process.env.GOOGLE_SHEET_ID;
+        if (!spreadsheetId) {
+            console.warn('GOOGLE_SHEET_ID not set in environment variables.');
+            return;
+        }
+
+        // Check if sheet has headers
+        const response = await sheets.spreadsheets.values.get({
+            spreadsheetId,
+            range: 'Sheet1!A1:D1',
+        });
+
+        if (!response.data.values || response.data.values.length === 0) {
+            // Add headers
+            await sheets.spreadsheets.values.update({
+                spreadsheetId,
+                range: 'Sheet1!A1:D1',
+                valueInputOption: 'RAW',
+                requestBody: {
+                    values: [['Employee Name', 'Seat No', 'Booking Date', 'Duration (From-To)']],
+                },
+            });
+            console.log('Initialized Google Sheet with headers.');
+        }
+    } catch (error) {
+        console.error('Error initializing Google Sheet:', error);
+    }
+}
+
+export async function appendBooking(employeeName: string, seatNo: number, bookingDate: string, duration: string) {
+    return appendBookings([{ employeeName, seatNo, bookingDate, duration }]);
+}
+
+export async function appendBookings(bookings: { employeeName: string, seatNo: number, bookingDate: string, duration: string }[]) {
+    if (bookings.length === 0) return;
+
+    try {
+        const sheets = await getGoogleSheetsClient();
+        if (!sheets) return;
+
+        const spreadsheetId = process.env.GOOGLE_SHEET_ID;
+        if (!spreadsheetId) {
+            console.warn('GOOGLE_SHEET_ID not set in environment variables.');
+            return;
+        }
+
+        const values = bookings.map(b => [b.employeeName, b.seatNo, b.bookingDate, b.duration]);
+
+        await sheets.spreadsheets.values.append({
+            spreadsheetId,
+            range: 'Sheet1!A:D',
+            valueInputOption: 'RAW',
+            requestBody: {
+                values,
+            },
+        });
+
+        console.log(`Logged ${bookings.length} bookings to Google Sheets.`);
+    } catch (error) {
+        console.error('Error appending to Google Sheet:', error);
+    }
+}
+
+export async function removeBooking(seatNo: number) {
+    try {
+        const sheets = await getGoogleSheetsClient();
+        if (!sheets) return;
+
+        const spreadsheetId = process.env.GOOGLE_SHEET_ID;
+        if (!spreadsheetId) {
+            console.warn('GOOGLE_SHEET_ID not set in environment variables.');
+            return;
+        }
+
+        // Get all values to find the row
+        const response = await sheets.spreadsheets.values.get({
+            spreadsheetId,
+            range: 'Sheet1!A:D',
+        });
+
+        const rows = response.data.values;
+        if (!rows || rows.length === 0) return;
+
+        // Find the row index with matching seat number (column B, index 1)
+        const rowIndex = rows.findIndex((row, index) => {
+            // Skip header row
+            if (index === 0) return false;
+            return row[1] && parseInt(row[1].toString()) === seatNo;
+        });
+
+        if (rowIndex === -1) {
+            console.log(`Seat ${seatNo} not found in Google Sheet`);
+            return;
+        }
+
+        // Delete the row (rowIndex is 0-based, but sheet rows are 1-based)
+        const sheetRowNumber = rowIndex + 1;
+
+        await sheets.spreadsheets.batchUpdate({
+            spreadsheetId,
+            requestBody: {
+                requests: [
+                    {
+                        deleteDimension: {
+                            range: {
+                                sheetId: 0, // First sheet
+                                dimension: 'ROWS',
+                                startIndex: rowIndex, // 0-based
+                                endIndex: rowIndex + 1, // exclusive
+                            },
+                        },
+                    },
+                ],
+            },
+        });
+
+        console.log(`Removed seat ${seatNo} from Google Sheets (row ${sheetRowNumber})`);
+    } catch (error) {
+        console.error('Error removing from Google Sheet:', error);
+    }
+}
